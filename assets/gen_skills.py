@@ -1,156 +1,194 @@
-"""Generate the animated 'What I Work With' craft panel for the profile README.
+"""'What I Work With' sticker sheet for the profile README (assets/skills.svg).
 
 Usage:  python3 assets/gen_skills.py
-Writes assets/skills.svg. Same palette and fonts as gen_banner.py.
+Five craft stickers with flat, screen-print style icons, then a strip of tool labels.
+Same palette, fonts and sticker language as the banner (see poster.py).
 """
-import math, pathlib
+import math
+import pathlib
+from poster import *  # noqa: F401,F403
 
 OUT = pathlib.Path(__file__).resolve().parent / "skills.svg"
-W, H = 1200, 270
-FONT = '"Segoe UI", -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif'
-TILE_W, TILE_H, GAP = 220, 214, 20
-TOP = 36
+W, H = 1200, 372
+TW, TH, GAP = 206, 236, 25
+X0 = (W - (5 * TW + 4 * GAP)) / 2
+TOP = 22
+ART_H = 150   # coloured icon area; the cream label band sits below it
 
-CRAFTS = [  # title, subtitle, accent
-    ("Shaders", "Stylised surfaces &amp; looks", "#c77dff"),
-    ("Real-time VFX", "Particles, trails, impacts", "#5ee7ff"),
-    ("Editor Tooling", "Unity tools for artists", "#ffd166"),
-    ("3D", "Assets &amp; scenes", "#7cf29c"),
-    ("Breakdowns", "How it's built, step by step", "#ff8fb1"),
+CRAFTS = [  # title, subtitle, card colour, icon
+    ("SHADERS", "STYLISED SURFACES", VIOLET, "shader"),
+    ("REAL-TIME VFX", "PARTICLES · TRAILS · HITS", ACID, "vfx"),
+    ("EDITOR TOOLING", "UNITY TOOLS FOR ARTISTS", LILAC, "tool"),
+    ("3D", "ASSETS & SCENES", PINK, "cube"),
+    ("BREAKDOWNS", "HOW IT'S BUILT", VIOLET, "layers"),
 ]
+TOOLS = ["UNITY", "C#", "PYTHON", "REACT", "VITE", "GIT"]
+TILTS = [-3, 2.2, -1.6, 2.8, -2.4]
 
 
-def icon_shader(cx, cy, col):
+def esc(t):
+    return t.replace("&", "&amp;")
+
+
+# ---------- icons (centred on 0,0, roughly 110px across) ----------
+
+def icon_shader():
+    # cel-shaded sphere: the terminator band sweeps round as the light orbits
     return f'''
-<defs>
-  <radialGradient id="sph" cx="0.35" cy="0.3" r="0.8">
-    <stop offset="0" stop-color="#ffffff"/><stop offset="0.25" stop-color="{col}"/>
-    <stop offset="0.8" stop-color="#2a0f5c"/><stop offset="1" stop-color="#12062b"/>
-  </radialGradient>
-  <linearGradient id="band" x1="0" y1="0" x2="1" y2="0">
-    <stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="0.5" stop-color="#fff" stop-opacity="0.55"/>
-    <stop offset="1" stop-color="#fff" stop-opacity="0"/>
-  </linearGradient>
-  <clipPath id="sphc"><circle cx="{cx}" cy="{cy}" r="40"/></clipPath>
-</defs>
-<circle cx="{cx}" cy="{cy}" r="40" fill="url(#sph)"/>
-<g clip-path="url(#sphc)">
-  <rect x="{cx - 90}" y="{cy - 50}" width="30" height="100" fill="url(#band)" transform="skewX(-15)">
-    <animate attributeName="x" values="{cx - 110};{cx + 80}" dur="2.6s" repeatCount="indefinite"/>
-  </rect>
+<clipPath id="ballClip"><circle r="46"/></clipPath>
+<circle r="46" fill="{PAPER}"/>
+<g clip-path="url(#ballClip)">
+  <g class="spinSlow"><circle cx="30" cy="22" r="58" fill="{LILAC}"/><circle cx="44" cy="34" r="52" fill="{DEEP}"/>
+  <circle cx="44" cy="34" r="52" fill="url(#dotInk)" opacity="0.55"/></g>
 </g>
-<circle cx="{cx}" cy="{cy}" r="40" fill="none" stroke="{col}" stroke-width="2.5" filter="url(#glow)">
-  <animate attributeName="stroke-opacity" values="0.4;1;0.4" dur="2.6s" repeatCount="indefinite"/>
-</circle>'''
+<circle r="46" fill="none" stroke="{INK}" stroke-width="4"/>
+<path d="M-26,-22 Q-18,-32 -6,-34" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" class="spinSlow"/>'''
 
 
-def icon_vfx(cx, cy, col):
-    out = [f'<circle cx="{cx}" cy="{cy}" r="10" fill="#fff" filter="url(#glow)">'
-           f'<animate attributeName="r" values="6;14;6" dur="1.6s" repeatCount="indefinite"/></circle>']
-    for i in range(12):
-        a = math.radians(i * 30 + 15)
+def icon_vfx():
+    burst = []
+    for i in range(10):
+        a = math.radians(i * 36 + 8)
+        burst.append(f"{math.cos(a) * 52:.1f},{math.sin(a) * 52:.1f}")
+        a2 = math.radians(i * 36 + 26)
+        burst.append(f"{math.cos(a2) * 26:.1f},{math.sin(a2) * 26:.1f}")
+    sparks = []
+    for i in range(8):
+        a = math.radians(i * 45 + 20)
         dx, dy = math.cos(a), math.sin(a)
-        delay = (i % 3) * 0.25
-        out.append(
-            f'<circle cx="{cx}" cy="{cy}" r="3.5" fill="{col if i % 2 else "#fff"}">'
-            f'<animate attributeName="cx" values="{cx + dx * 8:.1f};{cx + dx * 46:.1f}" dur="1.6s" begin="{delay}s" repeatCount="indefinite"/>'
-            f'<animate attributeName="cy" values="{cy + dy * 8:.1f};{cy + dy * 46:.1f}" dur="1.6s" begin="{delay}s" repeatCount="indefinite"/>'
-            f'<animate attributeName="opacity" values="1;0" dur="1.6s" begin="{delay}s" repeatCount="indefinite"/></circle>')
+        d = (i % 4) * 0.2
+        sparks.append(
+            f'<circle r="5" fill="{PAPER if i % 2 else PINK}" stroke="{INK}" stroke-width="2.5">'
+            f'<animate attributeName="cx" values="{dx * 20:.1f};{dx * 66:.1f}" dur="1.4s" begin="{d}s" repeatCount="indefinite"/>'
+            f'<animate attributeName="cy" values="{dy * 20:.1f};{dy * 66:.1f}" dur="1.4s" begin="{d}s" repeatCount="indefinite"/>'
+            f'<animate attributeName="r" values="6;0" dur="1.4s" begin="{d}s" repeatCount="indefinite"/></circle>')
+    return (f'<g class="pulse"><polygon points="{" ".join(burst)}" fill="{VIOLET}" stroke="{INK}" stroke-width="4" '
+            f'stroke-linejoin="round"/><circle r="15" fill="{PAPER}" stroke="{INK}" stroke-width="3.5"/></g>' + "".join(sparks))
+
+
+def icon_tool():
+    # a tiny inspector window: two sliders and a toggle that tweak themselves
+    def slider(y, vals, dur):
+        return (f'<rect x="-36" y="{y - 3}" width="72" height="6" rx="3" fill="{INK}"/>'
+                f'<circle cy="{y}" r="8" fill="{ACID}" stroke="{INK}" stroke-width="3">'
+                f'<animate attributeName="cx" values="{vals}" dur="{dur}s" repeatCount="indefinite" calcMode="spline" '
+                f'keySplines=".5 0 .5 1;.5 0 .5 1"/></circle>')
+    return f'''
+<rect x="-56" y="-46" width="118" height="98" rx="8" fill="{INK}"/>
+<rect x="-60" y="-50" width="118" height="98" rx="8" fill="{PAPER}" stroke="{INK}" stroke-width="4"/>
+<rect x="-60" y="-50" width="118" height="20" rx="8" fill="{VIOLET}" stroke="{INK}" stroke-width="4"/>
+<circle cx="-48" cy="-40" r="3.5" fill="{PAPER}"/><circle cx="-38" cy="-40" r="3.5" fill="{PAPER}"/>
+<g transform="translate(-1 0)">{slider(-10, "-24;22;-24", 3.2)}{slider(12, "18;-26;18", 2.6)}</g>
+<rect x="-22" y="27" width="40" height="15" rx="7.5" fill="{INK}"/>
+<circle cy="34.5" r="6" fill="{ACID}"><animate attributeName="cx" values="-14;10;10;-14;-14" keyTimes="0;.15;.5;.65;1" dur="2.4s" repeatCount="indefinite"/></circle>'''
+
+
+def icon_cube():
+    s = 40
+    top = f"0,{-s} {s * .87:.1f},{-s / 2} 0,0 {-s * .87:.1f},{-s / 2}"
+    left = f"{-s * .87:.1f},{-s / 2} 0,0 0,{s} {-s * .87:.1f},{s / 2}"
+    right = f"0,0 {s * .87:.1f},{-s / 2} {s * .87:.1f},{s / 2} 0,{s}"
+    return f'''
+<ellipse cy="56" rx="38" ry="7" fill="{INK}" opacity="0.35" class="shadowPulse"/>
+<g class="bob"><g transform="translate(0 -4)">
+  <polygon points="{top}" fill="{PAPER}" stroke="{INK}" stroke-width="4" stroke-linejoin="round"/>
+  <polygon points="{left}" fill="{LILAC}" stroke="{INK}" stroke-width="4" stroke-linejoin="round"/>
+  <polygon points="{right}" fill="{VIOLET}" stroke="{INK}" stroke-width="4" stroke-linejoin="round"/>
+  <polygon points="{right}" fill="url(#dotInk)" opacity="0.5"/>
+</g></g>'''
+
+
+def icon_layers():
+    # exploded view: three plates that fan apart and stack back together
+    out = []
+    cols = [(PAPER, "a"), (ACID, "b"), (PINK, "c")]
+    for i, (c, k) in enumerate(cols):
+        out.append(f'<g class="ex{k}"><polygon points="0,-22 50,0 0,22 -50,0" transform="translate(0 {(i - 1) * 14})" '
+                   f'fill="{c}" stroke="{INK}" stroke-width="4" stroke-linejoin="round"/></g>')
     return "".join(out)
 
 
-def gear(cx, cy, r, teeth, col, dur, reverse=False):
-    pts = []
-    for i in range(teeth * 4):
-        a = math.radians(i * 360 / (teeth * 4))
-        rr = r if (i % 4) in (0, 1) else r * 0.78
-        pts.append(f"{cx + rr * math.cos(a):.1f},{cy + rr * math.sin(a):.1f}")
-    spin = f"{'-' if reverse else ''}360"
-    return (f'<g><polygon points="{" ".join(pts)}" fill="none" stroke="{col}" stroke-width="3" stroke-linejoin="round"/>'
-            f'<circle cx="{cx}" cy="{cy}" r="{r * 0.3:.1f}" fill="none" stroke="{col}" stroke-width="3"/>'
-            f'<animateTransform attributeName="transform" type="rotate" values="0 {cx} {cy};{spin} {cx} {cy}" '
-            f'dur="{dur}s" repeatCount="indefinite"/></g>')
+ICONS = {"shader": icon_shader, "vfx": icon_vfx, "tool": icon_tool, "cube": icon_cube, "layers": icon_layers}
 
 
-def icon_tooling(cx, cy, col):
-    return gear(cx - 12, cy + 4, 34, 9, col, 8) + gear(cx + 30, cy - 26, 20, 7, "#fff", 5.3, reverse=True)
+def tile(i, title, sub, col, icon):
+    x = X0 + i * (TW + GAP)
+    cx, cy = x + TW / 2, TOP + TH / 2
+    tw = min(len(title) * 15.5, TW - 30)
+    dots = "dotPaper" if col in (VIOLET, PINK) else "dotInk"
+    return f'''
+<g class="slap" style="animation-delay:{0.08 + i * 0.1:.2f}s"><g transform="rotate({TILTS[i]} {cx} {cy})">
+ <g class="idle" style="animation-delay:{-i * 0.9:.1f}s">
+  <rect x="{x + 7}" y="{TOP + 8}" width="{TW}" height="{TH}" rx="16" fill="{INK}"/>
+  <rect x="{x}" y="{TOP}" width="{TW}" height="{TH}" rx="16" fill="{col}" stroke="{INK}" stroke-width="4"/>
+  <clipPath id="art{i}"><rect x="{x}" y="{TOP}" width="{TW}" height="{ART_H}" rx="16"/></clipPath>
+  <g clip-path="url(#art{i})"><rect x="{x}" y="{TOP}" width="{TW}" height="{ART_H}" fill="url(#{dots})" opacity="0.28" mask="url(#fade{i})"/></g>
+  <text x="{x + 14}" y="{TOP + 22}" font-family="{MONO}" font-size="11" font-weight="700" fill="{PAPER if col in (VIOLET,) else INK}" letter-spacing="1">0{i + 1}</text>
+  <g transform="translate({cx} {TOP + ART_H / 2 + 6})">{ICONS[icon]()}</g>
+  <path d="M{x},{TOP + ART_H} H{x + TW} V{TOP + TH - 16} Q{x + TW},{TOP + TH} {x + TW - 16},{TOP + TH} H{x + 16} Q{x},{TOP + TH} {x},{TOP + TH - 16} Z"
+        fill="{PAPER}" stroke="{INK}" stroke-width="4" stroke-linejoin="round"/>
+  <text x="{cx}" y="{TOP + ART_H + 39}" text-anchor="middle" font-family="Bowlby" font-size="21" fill="{INK}"
+        textLength="{tw:.0f}" lengthAdjust="spacingAndGlyphs">{esc(title)}</text>
+  <text x="{cx}" y="{TOP + ART_H + 63}" text-anchor="middle" font-family="{MONO}" font-size="11" font-weight="700"
+        fill="{DEEP}" letter-spacing="0.6">{esc(sub)}</text>
+ </g>
+</g></g>'''
 
 
-def icon_cube(cx, cy, col):
-    verts = [(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
-    edges = [(a, b) for a in range(8) for b in range(a + 1, 8)
-             if sum(verts[a][k] != verts[b][k] for k in range(3)) == 1]
-    frames = 24
-    tilt = math.radians(24)
-
-    def proj(v, ang):
-        x, y, z = v
-        x, z = x * math.cos(ang) - z * math.sin(ang), x * math.sin(ang) + z * math.cos(ang)
-        y, z = y * math.cos(tilt) - z * math.sin(tilt), y * math.sin(tilt) + z * math.cos(tilt)
-        s = 24 * (3.2 / (3.2 + z * 0.6))
-        return cx + x * s, cy + y * s
-
-    def path(ang):
-        p = [proj(v, ang) for v in verts]
-        return " ".join(f"M{p[a][0]:.1f},{p[a][1]:.1f} L{p[b][0]:.1f},{p[b][1]:.1f}" for a, b in edges)
-
-    vals = ";".join(path(2 * math.pi * f / frames / 4) for f in range(frames + 1))  # 90 deg = seamless loop
-    return (f'<path d="{path(0)}" fill="none" stroke="{col}" stroke-width="2.5" stroke-linecap="round" filter="url(#glow)">'
-            f'<animate attributeName="d" values="{vals}" dur="2s" repeatCount="indefinite"/></path>')
-
-
-def icon_layers(cx, cy, col):
-    out = []
-    for i, (c, off) in enumerate(((col, -1), ("#c77dff", 0), ("#5ee7ff", 1))):
-        y = cy + off * 6
+def tools_row():
+    y = 300
+    widths = [len(t) * 15 + 52 for t in TOOLS]
+    lead = 190
+    total = lead + sum(widths) + 14 * len(TOOLS)
+    x = (W - total) / 2
+    out = [f'<g class="slap" style="animation-delay:.65s"><rect x="{x + 5}" y="{y + 6}" width="{lead - 10}" height="44" rx="22" fill="{INK}"/>'
+           f'<rect x="{x}" y="{y}" width="{lead - 10}" height="44" rx="22" fill="{VIOLET}" stroke="{INK}" stroke-width="3.5"/>'
+           f'<text x="{x + (lead - 10) / 2}" y="{y + 28}" text-anchor="middle" font-family="{MONO}" font-size="13" font-weight="700" '
+           f'fill="{ACID}" letter-spacing="1.5">TOOLKIT →</text></g>']
+    x += lead + 4
+    for i, (t, w) in enumerate(zip(TOOLS, widths)):
+        fill = [PAPER, ACID, LILAC][i % 3]
         out.append(
-            f'<g><polygon points="{cx},{y - 20} {cx + 42},{y} {cx},{y + 20} {cx - 42},{y}" fill="{c}" fill-opacity="0.25" '
-            f'stroke="{c}" stroke-width="2.5" stroke-linejoin="round"/>'
-            f'<animateTransform attributeName="transform" type="translate" values="0 0;0 {off * 22};0 {off * 22};0 0" '
-            f'keyTimes="0;0.35;0.65;1" dur="3s" repeatCount="indefinite"/></g>')
-    return "".join(reversed(out))
+            f'<g class="slap" style="animation-delay:{0.72 + i * 0.07:.2f}s"><g class="hop" style="animation-delay:{i * 0.35:.2f}s">'
+            f'<rect x="{x + 5}" y="{y + 6}" width="{w}" height="44" rx="22" fill="{INK}"/>'
+            f'<rect x="{x}" y="{y}" width="{w}" height="44" rx="22" fill="{fill}" stroke="{INK}" stroke-width="3.5"/>'
+            f'<circle cx="{x + 20}" cy="{y + 22}" r="5" fill="{VIOLET}" stroke="{INK}" stroke-width="2"/>'
+            f'<text x="{x + 32 + (w - 44) / 2}" y="{y + 30}" text-anchor="middle" font-family="Bowlby" font-size="18" fill="{INK}">{esc(t)}</text>'
+            f'</g></g>')
+        x += w + 14
+    return "".join(out)
 
 
-ICONS = [icon_shader, icon_vfx, icon_tooling, icon_cube, icon_layers]
-
-
-def main():
-    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" '
-           f'aria-label="Craft: shaders, real-time VFX, editor tooling, 3D, technical breakdowns">',
-           '''<defs>
-  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#07051a"/><stop offset="1" stop-color="#1c0f4a"/></linearGradient>
-  <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.07"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.02"/></linearGradient>
-  <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3" result="b"/>
-    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-  <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.2" fill="#9f8bff" fill-opacity="0.18"/></pattern>
+def build():
+    fades = "".join(
+        halftone_fade_mask(f"fade{i}", X0 + i * (TW + GAP) + TW * 0.85, TOP + 10, 190) for i in range(5))
+    css = f'''{fonts_css("Bowlby")}
+  {BASE_CSS}
+  {STICKER_CSS}
+  .spinSlow {{ transform-box: view-box; transform-origin: 0 0; animation: spin 7s linear infinite; }}
+  @keyframes spin {{ to {{ transform: rotate(360deg); }} }}
+  .pulse {{ transform-box: fill-box; transform-origin: center; animation: pulse 1.4s ease-in-out infinite; }}
+  @keyframes pulse {{ 0%,100% {{ transform: scale(.9) rotate(0deg); }} 50% {{ transform: scale(1.06) rotate(10deg); }} }}
+  .bob {{ animation: bob 2.6s ease-in-out infinite; }}
+  @keyframes bob {{ 0%,100% {{ transform: translateY(0); }} 50% {{ transform: translateY(-8px); }} }}
+  .shadowPulse {{ transform-box: fill-box; transform-origin: center; animation: sp 2.6s ease-in-out infinite; }}
+  @keyframes sp {{ 0%,100% {{ transform: scaleX(1); }} 50% {{ transform: scaleX(.75); }} }}
+  .exa, .exc {{ animation: 3s cubic-bezier(.5,0,.3,1) infinite; }}
+  .exa {{ animation-name: exa; }} .exc {{ animation-name: exc; }}
+  @keyframes exa {{ 0%,20%,100% {{ transform: translateY(0); }} 45%,75% {{ transform: translateY(-20px); }} }}
+  @keyframes exc {{ 0%,20%,100% {{ transform: translateY(0); }} 45%,75% {{ transform: translateY(20px); }} }}'''
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img"
+ aria-label="What I work with: shaders, real-time VFX, editor tooling, 3D and breakdowns, using Unity, C#, Python, React, Vite and Git">
+<defs><style>{css}</style>
+{halftone_defs("dotInk", INK, 8, 2.6)}{halftone_defs("dotPaper", PAPER, 8, 2.6)}{fades}
 </defs>
-<style>
-  .t { font-family: ''' + FONT + '''; }
-  .h { font-size: 21px; font-weight: 800; fill: #fff; }
-  .s { font-size: 14px; fill: #b9b0e6; }
-  .tile { animation: up .9s cubic-bezier(.2,.8,.2,1) both; }
-  @keyframes up { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
-  @media (prefers-reduced-motion: reduce) { .tile { animation: none; } }
-</style>''',
-           f'<rect width="{W}" height="{H}" rx="22" fill="url(#bg)"/>',
-           f'<rect width="{W}" height="{H}" rx="22" fill="url(#dots)"/>']
-    x0 = (W - (5 * TILE_W + 4 * GAP)) / 2
-    for i, ((title, sub, col), icon) in enumerate(zip(CRAFTS, ICONS)):
-        x = x0 + i * (TILE_W + GAP)
-        cx, cy = x + TILE_W / 2, TOP + 74
-        out.append(f'<g class="tile" style="animation-delay:{i * 0.12:.2f}s">')
-        out.append(f'<rect x="{x}" y="{TOP}" width="{TILE_W}" height="{TILE_H - 16}" rx="18" fill="url(#tile)" '
-                   f'stroke="{col}" stroke-opacity="0.45" stroke-width="1.5"/>')
-        out.append(f'<rect x="{x + 24}" y="{TOP}" width="{TILE_W - 48}" height="3" rx="1.5" fill="{col}"/>')
-        out.append(icon(cx, cy, col))
-        out.append(f'<text class="t h" x="{cx}" y="{TOP + 160}" text-anchor="middle">{title}</text>')
-        out.append(f'<text class="t s" x="{cx}" y="{TOP + 184}" text-anchor="middle">{sub}</text>')
-        out.append('</g>')
-    out.append(f'<rect width="{W}" height="{H}" rx="22" fill="none" stroke="#736ec3" stroke-opacity="0.45" stroke-width="2"/>')
-    out.append('</svg>')
-    OUT.write_text("\n".join(out))
-    print(OUT.name)
+{"".join(tile(i, *c) for i, c in enumerate(CRAFTS))}
+{tools_row()}
+{sparkle(X0 - 4, TOP + 6, 13, ACID, delay=0.3)}
+{sparkle(W - X0 + 6, TOP + TH - 10, 11, PINK, delay=1.1)}
+</svg>'''
 
 
 if __name__ == "__main__":
-    main()
+    OUT.write_text(build())
+    print(f"skills.svg {OUT.stat().st_size // 1024} KB")

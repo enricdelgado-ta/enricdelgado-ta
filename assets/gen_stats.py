@@ -7,12 +7,15 @@ Locally it falls back to `gh auth token`. In CI it runs daily from
 Privacy: only aggregate numbers and language names are drawn. No repository,
 organisation or project names ever end up in the image.
 """
-import datetime as dt, json, os, pathlib, subprocess, urllib.request
+import datetime as dt, json, os, pathlib, subprocess, sys, urllib.request
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from poster import *  # noqa: E402,F401,F403
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "metrics" / "github-stats.svg"
 W, H = 1200, 400
-FONT = '"Segoe UI", -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif'
+CARD_W, CARD_H, SHADOW = 1184, 384, 12
 
 QUERY = """
 { viewer {
@@ -74,16 +77,20 @@ def languages(v, top=5):
     return head
 
 
-def level_colour(n, q):
+LANG_FILLS = [ACID, PINK, LILAC, PAPER, "#9B6BFF", DEEP]
+
+
+def level(n, q):
+    """Halftone dot (radius, fill, opacity) for a day's contribution count."""
     if n == 0:
-        return "#ffffff", 0.06
+        return 1.7, LILAC, 0.35
     if n <= q[0]:
-        return "#4b2fb0", 0.9
+        return 3.0, LILAC, 0.9
     if n <= q[1]:
-        return "#7c5cff", 0.95
+        return 4.1, PAPER, 0.95
     if n <= q[2]:
-        return "#b48cff", 1
-    return "#5ee7ff", 1
+        return 5.0, PAPER, 1
+    return 6.0, ACID, 1
 
 
 def render(v):
@@ -97,88 +104,108 @@ def render(v):
     q = [active[int(len(active) * f)] for f in (0.25, 0.5, 0.8)] if active else [1, 2, 3]
     langs = languages(v)
     since = v["createdAt"][:4]
-    updated = dt.date.fromisoformat(days[-1]["date"]).strftime("%d %b %Y")
-    best_date = dt.date.fromisoformat(best["date"]).strftime("%d %b")
+    updated = dt.date.fromisoformat(days[-1]["date"]).strftime("%d %b %Y").upper()
+    best_date = dt.date.fromisoformat(best["date"]).strftime("%d %b").upper()
+    total = f'{cal["totalContributions"]:,}'
 
     o = []
     a = o.append
     a(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" '
-      f'aria-label="{cal["totalContributions"]} contributions in the last year">')
-    a(f'''<defs>
-  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#07051a"/><stop offset="1" stop-color="#1c0f4a"/></linearGradient>
-  <linearGradient id="num" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#b48cff"/></linearGradient>
-  <linearGradient id="beam" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#5ee7ff" stop-opacity="0"/><stop offset="0.5" stop-color="#5ee7ff" stop-opacity="0.35"/><stop offset="1" stop-color="#5ee7ff" stop-opacity="0"/></linearGradient>
-  <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-  <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.2" fill="#9f8bff" fill-opacity="0.15"/></pattern>
-  <clipPath id="grid"><rect x="420" y="70" width="745" height="100"/></clipPath>
-</defs>
-<style>
-  .t {{ font-family: {FONT}; }}
-  .k {{ font-size: 13px; font-weight: 700; fill: #9f8bff; letter-spacing: 2.5px; }}
-  .big {{ font-size: 58px; font-weight: 800; }}
-  .n {{ font-size: 30px; font-weight: 800; fill: #fff; }}
-  .l {{ font-size: 14px; fill: #b9b0e6; }}
-  .col {{ animation: pop .6s ease-out both; }}
-  @keyframes pop {{ from {{ opacity: 0; transform: translateY(6px); }} to {{ opacity: 1; transform: none; }} }}
-  .fade {{ animation: pop 1s ease-out both; }}
-  @media (prefers-reduced-motion: reduce) {{ .col, .fade {{ animation: none; }} }}
-</style>''')
-    a(f'<rect width="{W}" height="{H}" rx="22" fill="url(#bg)"/><rect width="{W}" height="{H}" rx="22" fill="url(#dots)"/>')
+      f'aria-label="{total} contributions in the last 12 months">')
+    a(f'''<defs><style>{fonts_css("Bowlby")}{BASE_CSS}{STICKER_CSS}
+  .m {{ font-family: {MONO}; font-weight: 700; letter-spacing: 1.4px; }}
+  .col {{ animation: dotIn .5s cubic-bezier(.3,1.5,.5,1) both; transform-box: fill-box; transform-origin: center; }}
+  @keyframes dotIn {{ from {{ opacity: 0; transform: scale(.2); }} to {{ opacity: 1; transform: none; }} }}
+  @keyframes grow {{ from {{ transform: scaleX(0); }} to {{ transform: scaleX(1); }} }}
+  .grow {{ transform-box: fill-box; transform-origin: left; animation: grow 1.1s .4s cubic-bezier(.2,.8,.2,1) both; }}
+</style>
+{halftone_defs("ht", LILAC, 10, 3.2)}
+<radialGradient id="fadeG" cx="1000" cy="0" r="520" gradientUnits="userSpaceOnUse">
+  <stop offset="0" stop-color="#fff"/><stop offset=".5" stop-color="#fff" stop-opacity=".7"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+  <animate attributeName="cx" values="1000;700;1000" dur="16s" repeatCount="indefinite"/></radialGradient>
+<mask id="fade"><rect width="{W}" height="{H}" fill="url(#fadeG)"/></mask>
+<clipPath id="card"><rect width="{CARD_W}" height="{CARD_H}" rx="22"/></clipPath>
+<clipPath id="bar"><rect x="440" y="268" width="716" height="30" rx="15"/></clipPath>
+</defs>''')
+    # card body
+    a(f'<rect x="{SHADOW}" y="{SHADOW}" width="{CARD_W}" height="{CARD_H}" rx="22" fill="{INK}"/>')
+    a(f'<g clip-path="url(#card)"><rect width="{CARD_W}" height="{CARD_H}" fill="{VIOLET}"/>'
+      f'<rect width="{CARD_W}" height="{CARD_H}" fill="url(#ht)" opacity=".4" mask="url(#fade)"/></g>')
 
-    # ---- headline numbers (left) ----
-    a('<g class="t fade">')
-    a(f'<text class="k" x="40" y="58">LAST 12 MONTHS</text>')
-    a(f'<text class="big" x="38" y="124" fill="url(#num)" filter="url(#glow)">{cal["totalContributions"]:,}</text>')
-    a(f'<text class="l" x="40" y="150">contributions, {cc["restrictedContributionsCount"]:,} of them private</text>')
-    tiles = [(f"{cur}", "day streak now"), (f"{longest}", "longest streak"),
-             (f"{best['contributionCount']}", f"best day · {best_date}"), (since, "on GitHub since")]
-    for i, (num, lab) in enumerate(tiles):
-        x, y = 40 + (i % 2) * 180, 200 + (i // 2) * 76
-        a(f'<rect x="{x}" y="{y}" width="166" height="62" rx="12" fill="#ffffff" fill-opacity="0.05" stroke="#736ec3" stroke-opacity="0.4"/>')
-        a(f'<text class="n" x="{x + 14}" y="{y + 34}">{num}</text>')
-        a(f'<text class="l" x="{x + 14}" y="{y + 52}" font-size="12">{lab}</text>')
+    # masthead
+    a(f'<text class="m" x="34" y="40" font-size="13" fill="{PAPER}">ACTIVITY REPORT — LAST 12 MONTHS</text>')
+    a(f'<text class="m" x="{CARD_W - 34}" y="40" font-size="13" fill="{PAPER}" text-anchor="end">UPDATED {updated}</text>')
+    a(f'<rect x="34" y="52" width="{CARD_W - 68}" height="2" fill="{PAPER}" opacity=".55"/>')
+
+    # headline number, printed like the banner's sticker type
+    a('<g class="slap" style="animation-delay:.1s">')
+    for dx, dy, fill, stroke, sw in ((6, 7, INK, INK, 16), (0, 0, PAPER, PAPER, 16), (0, 0, ACID, INK, 3)):
+        a(f'<text x="{34 + dx}" y="{146 + dy}" font-family="Bowlby" font-size="84" fill="{fill}" stroke="{stroke}" '
+          f'stroke-width="{sw}" stroke-linejoin="round">{total}</text>')
     a('</g>')
+    a(f'<text class="m" x="36" y="190" font-size="13" fill="{PAPER}">CONTRIBUTIONS · {cc["restrictedContributionsCount"]:,} PRIVATE</text>')
 
-    # ---- contribution heatmap (right) ----
-    a(f'<text class="t k" x="420" y="58">CONTRIBUTION MAP</text>')
-    a(f'<text class="t l" x="1165" y="58" text-anchor="end" font-size="12">updated {updated}</text>')
-    gx, gy, cell, gap = 420, 70, 11, 3
+    # stat stickers
+    tiles = [(str(cur), "DAY STREAK NOW", PAPER), (str(longest), "LONGEST STREAK", ACID),
+             (str(best["contributionCount"]), f"BEST DAY · {best_date}", LILAC), (since, "ON GITHUB SINCE", PINK)]
+    for i, (num, lab, fill) in enumerate(tiles):
+        x, y = 34 + (i % 2) * 186, 214 + (i // 2) * 84
+        rot = (-2, 1.6, 1.2, -1.8)[i]
+        a(f'<g class="slap" style="animation-delay:{.3 + i * .09:.2f}s"><g transform="rotate({rot} {x + 85} {y + 35})">'
+          f'<rect x="{x + 5}" y="{y + 6}" width="170" height="70" rx="12" fill="{INK}"/>'
+          f'<rect x="{x}" y="{y}" width="170" height="70" rx="12" fill="{fill}" stroke="{INK}" stroke-width="3"/>'
+          f'<text x="{x + 16}" y="{y + 38}" font-family="Bowlby" font-size="28" fill="{INK}">{num}</text>'
+          f'<text class="m" x="{x + 16}" y="{y + 58}" font-size="10.5" fill="{DEEP}">{lab}</text></g></g>')
+
+    # contribution map as a halftone screen: bigger dot, busier day
+    gx, gy, pitch = 446, 104, 13.5
+    a(f'<text class="m" x="440" y="88" font-size="12" fill="{ACID}">CONTRIBUTION MAP</text>')
+    best_xy = None
     for wi, w in enumerate(weeks):
-        a(f'<g class="col" style="animation-delay:{wi * 0.018:.3f}s">')
+        a(f'<g class="col" style="animation-delay:{wi * 0.02:.2f}s">')
         for d in w["contributionDays"]:
             wd = dt.date.fromisoformat(d["date"]).isoweekday() % 7
-            col, op = level_colour(d["contributionCount"], q)
-            glow = ' filter="url(#glow)"' if col == "#5ee7ff" else ""
-            a(f'<rect x="{gx + wi * (cell + gap)}" y="{gy + wd * (cell + gap)}" width="{cell}" height="{cell}" rx="2.5" '
-              f'fill="{col}" fill-opacity="{op}"{glow}/>')
+            r, fill, op = level(d["contributionCount"], q)
+            cx, cy = gx + wi * pitch, gy + wd * pitch
+            if d is best:
+                best_xy = (cx, cy)
+            stroke = f' stroke="{INK}" stroke-width="1.5"' if fill == ACID else ""
+            a(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r}" fill="{fill}" fill-opacity="{op}"{stroke}/>')
         a('</g>')
-    a(f'<g clip-path="url(#grid)"><rect x="300" y="70" width="90" height="100" fill="url(#beam)">'
-      f'<animate attributeName="x" values="300;1180" dur="4.5s" repeatCount="indefinite"/></rect></g>')
-    # legend
-    lx = 1165 - 5 * 15 - 64
-    a(f'<text class="t l" x="{lx - 8}" y="{gy + 7 * (cell + gap) + 16}" text-anchor="end" font-size="12">less</text>')
-    for i, c in enumerate(["#ffffff", "#4b2fb0", "#7c5cff", "#b48cff", "#5ee7ff"]):
-        a(f'<rect x="{lx + i * 15}" y="{gy + 7 * (cell + gap) + 6}" width="11" height="11" rx="2.5" fill="{c}" fill-opacity="{0.06 if i == 0 else 1}"/>')
-    a(f'<text class="t l" x="{lx + 5 * 15 + 4}" y="{gy + 7 * (cell + gap) + 16}" font-size="12">more</text>')
+    if best_xy:
+        a(sparkle(best_xy[0], best_xy[1], 11, PINK, delay=1.2, sw=2))
+    ly = gy + 7 * pitch + 6
+    lx = 1156 - 5 * 15 - 44
+    a(f'<text class="m" x="{lx - 10}" y="{ly + 4}" font-size="10.5" fill="{PAPER}" text-anchor="end">LESS</text>')
+    for i, n in enumerate((0, q[0], q[1], q[2], q[2] + 1)):
+        r, fill, op = level(n, q)
+        a(f'<circle cx="{lx + i * 15}" cy="{ly}" r="{r}" fill="{fill}" fill-opacity="{op}"/>')
+    a(f'<text class="m" x="{lx + 5 * 15 - 2}" y="{ly + 4}" font-size="10.5" fill="{PAPER}">MORE</text>')
 
-    # ---- languages (right, bottom) ----
-    by = 236
-    a(f'<text class="t k" x="420" y="{by}">LANGUAGES</text>')
-    bx, bw = 420, 745
-    a(f'<clipPath id="bar"><rect x="{bx}" y="{by + 16}" width="{bw}" height="14" rx="7"/></clipPath><g clip-path="url(#bar)">')
-    x = bx
-    for name, p, c in langs:
-        w = bw * p
-        a(f'<rect x="{x:.1f}" y="{by + 16}" width="{w + 1:.1f}" height="14" fill="{c}"/>')
+    # languages: chunky outlined bar + legend pills
+    a(f'<text class="m" x="440" y="254" font-size="12" fill="{ACID}">LANGUAGES</text>')
+    a(f'<rect x="445" y="274" width="716" height="30" rx="15" fill="{INK}"/>')
+    a('<g clip-path="url(#bar)"><g class="grow">')
+    x = 440
+    for i, (name, p, _) in enumerate(langs):
+        w = 716 * p
+        a(f'<rect x="{x:.1f}" y="268" width="{w + 1:.1f}" height="30" fill="{LANG_FILLS[i % len(LANG_FILLS)]}"/>')
+        if x > 440:
+            a(f'<rect x="{x - 1.5:.1f}" y="268" width="3" height="30" fill="{INK}"/>')
         x += w
-    a(f'<rect x="{bx - 120}" y="{by + 16}" width="120" height="14" fill="url(#beam)">'
-      f'<animate attributeName="x" values="{bx - 120};{bx + bw}" dur="3.5s" repeatCount="indefinite"/></rect></g>')
-    for i, (name, p, c) in enumerate(langs):
-        lx, ly = bx + (i % 3) * 250, by + 62 + (i // 3) * 30
-        a(f'<circle cx="{lx + 6}" cy="{ly - 5}" r="6" fill="{c}"/>')
-        a(f'<text class="t l" x="{lx + 20}" y="{ly}"><tspan fill="#fff" font-weight="700">{name}</tspan>  {p * 100:.1f}%</text>')
+    a('</g></g>')
+    a(f'<rect x="440" y="268" width="716" height="30" rx="15" fill="none" stroke="{INK}" stroke-width="3"/>')
+    x = 440
+    for i, (name, p, _) in enumerate(langs):
+        txt = f"{name.upper()} {p * 100:.0f}%" if p >= 0.01 else f"{name.upper()} &lt;1%"
+        w = len(txt.replace("&lt;", "<")) * 8.4 + 40
+        a(f'<g class="slap" style="animation-delay:{.9 + i * .07:.2f}s"><rect x="{x}" y="318" width="{w:.0f}" height="30" rx="15" '
+          f'fill="{PAPER}" stroke="{INK}" stroke-width="2.5"/>'
+          f'<circle cx="{x + 16}" cy="333" r="6.5" fill="{LANG_FILLS[i % len(LANG_FILLS)]}" stroke="{INK}" stroke-width="2"/>'
+          f'<text class="m" x="{x + 29}" y="338" font-size="12.5" fill="{INK}" letter-spacing=".6">{txt}</text></g>')
+        x += w + 10
 
-    a(f'<rect width="{W}" height="{H}" rx="22" fill="none" stroke="#736ec3" stroke-opacity="0.45" stroke-width="2"/>')
+    a(f'<rect x="1.5" y="1.5" width="{CARD_W - 3}" height="{CARD_H - 3}" rx="21" fill="none" stroke="{INK}" stroke-width="3"/>')
     a('</svg>')
     return "\n".join(o)
 

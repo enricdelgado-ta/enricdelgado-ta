@@ -21,7 +21,9 @@ jobs:
       # Renders metrics/github-stats.svg: aggregate numbers and language names only,
       # no repository or organisation names.
       - name: Render stats card
-        run: python3 assets/gen_stats.py
+        run: |
+          pip install --quiet fonttools brotli
+          python3 assets/gen_stats.py
         env:
           GITHUB_TOKEN: ${{ secrets.METRICS_TOKEN }}
 

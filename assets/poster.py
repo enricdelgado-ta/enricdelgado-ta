@@ -23,9 +23,41 @@ PALETTE = [("Violet", VIOLET), ("Deep", DEEP), ("Ink", INK), ("Lilac", LILAC),
 MONO = "ui-monospace, 'SF Mono', Menlo, Consolas, 'Courier New', monospace"
 
 
+# Glyphs every README asset may use. With fontTools installed (pip install fonttools brotli)
+# the embedded fonts are cut down to these and stored as WOFF2, about a tenth of the size;
+# without it the whole TTF is embedded, which still renders the same.
+SUBSET_TEXT = "".join(chr(c) for c in range(0x20, 0x7F)) + "✦→↗←·•—–º№’‘“”×+★♥!?&"
+
+
+import logging
+logging.getLogger("fontTools").setLevel(logging.ERROR)
+
+
+def _font_bytes(file):
+    raw = (FONTS / file).read_bytes()
+    try:
+        import io
+        from fontTools import subset
+        from fontTools.ttLib import TTFont
+    except ImportError:
+        return raw, "truetype", "font/ttf"
+    font = TTFont(io.BytesIO(raw))
+    opts = subset.Options()
+    opts.flavor = "woff2"
+    opts.layout_features = ["kern", "liga"]
+    sub = subset.Subsetter(opts)
+    sub.populate(text=SUBSET_TEXT)
+    sub.subset(font)
+    out = io.BytesIO()
+    font.flavor = "woff2"
+    font.save(out)
+    return out.getvalue(), "woff2", "font/woff2"
+
+
 def font_face(name, file):
-    data = base64.b64encode((FONTS / file).read_bytes()).decode()
-    return f"@font-face{{font-family:'{name}';src:url(data:font/ttf;base64,{data}) format('truetype');}}"
+    raw, fmt, mime = _font_bytes(file)
+    data = base64.b64encode(raw).decode()
+    return f"@font-face{{font-family:'{name}';src:url(data:{mime};base64,{data}) format('{fmt}');}}"
 
 
 def fonts_css(*which):
@@ -117,4 +149,15 @@ BASE_CSS = """
   @keyframes wobble { 0%,100% { transform: rotate(-6deg); } 50% { transform: rotate(-2deg); } }
   @keyframes drift { from { transform: translateX(0); } to { transform: translateX(-120px); } }
   @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+"""
+
+# Shared sticker motion: .slap lands a sticker on load (set animation-delay inline),
+# .idle is a slow wobble for things at rest, .hop a small periodic jump.
+STICKER_CSS = """
+  @keyframes slapIn { 0% { opacity: 0; transform: scale(1.45) rotate(-9deg); } 55% { opacity: 1; transform: scale(.94) rotate(1.5deg); } 100% { opacity: 1; transform: none; } }
+  .slap { transform-box: fill-box; transform-origin: center; animation: slapIn .55s cubic-bezier(.3,1.3,.5,1) both; }
+  @keyframes idle { 0%,100% { transform: rotate(-1.2deg) translateY(0); } 50% { transform: rotate(1.2deg) translateY(-4px); } }
+  .idle { transform-box: fill-box; transform-origin: center; animation: idle 5.5s ease-in-out infinite; }
+  @keyframes hop { 0%,82%,100% { transform: translateY(0); } 88% { transform: translateY(-7px); } 94% { transform: translateY(1px); } }
+  .hop { animation: hop 3.6s ease-in-out infinite; }
 """
