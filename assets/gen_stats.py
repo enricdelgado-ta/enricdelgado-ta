@@ -2,29 +2,31 @@
 
 Usage:  GITHUB_TOKEN=... python3 assets/gen_stats.py
 Locally it falls back to `gh auth token`. In CI it runs daily from
-.github/workflows/metrics.yml with the METRICS_TOKEN secret.
+.github/workflows/metrics.yml with the workflow's own token.
+
+Contributions come from the public calendar on the profile page, the same one any
+visitor sees, so it includes private contributions (as anonymous counts) without
+the token needing access to any organisation. The token is only used for the
+account's creation year and the languages of repositories the account owns.
 
 Privacy: only aggregate numbers and language names are drawn. No repository,
 organisation or project names ever end up in the image.
 """
-import datetime as dt, json, os, pathlib, subprocess, sys, urllib.request
+import datetime as dt, json, math, os, pathlib, re, subprocess, sys, urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from poster import *  # noqa: E402,F401,F403
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "metrics" / "github-stats.svg"
-W, H = 1200, 400
+W = 1200
 CARD_W, CARD_H, SHADOW = 1184, 384, 12
 
+LOGIN = os.environ.get("PROFILE_LOGIN") or os.environ.get("GITHUB_REPOSITORY_OWNER") or "enricdelgado-ta"
+
 QUERY = """
-{ viewer {
+query($login: String!) { user(login: $login) {
     createdAt
-    contributionsCollection {
-      restrictedContributionsCount totalCommitContributions
-      totalPullRequestContributions totalPullRequestReviewContributions
-      contributionCalendar { totalContributions weeks { contributionDays { contributionCount date } } }
-    }
     repositories(ownerAffiliations: OWNER, first: 100, isFork: false) {
       nodes { languages(first: 10, orderBy: {field: SIZE, direction: DESC}) { edges { size node { name color } } } }
     }
@@ -38,14 +40,68 @@ def token():
     return subprocess.check_output(["gh", "auth", "token"], text=True).strip()
 
 
+def get(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "profile-stats"})
+    with urllib.request.urlopen(req) as r:
+        return r.read().decode()
+
+
+def public_calendar(login):
+    """Day counts from the profile's public contribution graph, grouped into Sunday-first weeks."""
+    html = get(f"https://github.com/users/{login}/contributions")
+    cells = re.findall(r'data-date="([\d-]+)" id="(contribution-day-component-[\d-]+)"', html)
+    tips = dict(re.findall(r'for="(contribution-day-component-[\d-]+)"[^>]*>([^<]*)</tool-tip>', html))
+    if not cells:
+        raise SystemExit("public contribution calendar not found: GitHub's page format may have changed")
+    days = []
+    for date, cid in sorted(cells):
+        m = re.match(r"([\d,]+) contributions?", tips.get(cid, ""))
+        days.append({"date": date, "contributionCount": int(m.group(1).replace(",", "")) if m else 0})
+    weeks = {}
+    for d in days:
+        day = dt.date.fromisoformat(d["date"])
+        start = day - dt.timedelta(days=day.isoweekday() % 7)
+        weeks.setdefault(start, []).append(d)
+    return {"totalContributions": sum(d["contributionCount"] for d in days),
+            "weeks": [{"contributionDays": weeks[k]} for k in sorted(weeks)]}
+
+
+def achievements(login):
+    """(slug, name, tier) for each achievement on the public profile, e.g. ("pull-shark", "Pull Shark", "x3")."""
+    try:
+        html = get(f"https://github.com/{login}?tab=achievements")
+    except Exception as e:  # the card still renders without the strip
+        print(f"achievements skipped: {e}")
+        return []
+    names = dict((slug, name) for name, slug in re.findall(
+        r'alt="Achievement: ([^"]+)"[^>]*?(?:data-achievement-slug="([^"]+)")?', html) if slug)
+    out, seen = [], set()
+    for m in re.finditer(r'data-achievement-slug="([^"]+)"', html):
+        slug = m.group(1)
+        if slug in seen:
+            continue
+        seen.add(slug)
+        seg = html[m.start():m.start() + 3000]
+        nxt = seg.find("data-achievement-slug", 10)
+        seg = seg[:nxt] if nxt > 0 else seg
+        tier = re.search(r"achievement-tier-label[^>]*>\s*(x\d+)\s*<", seg)
+        name = names.get(slug) or slug.replace("-", " ").title()
+        out.append((slug, name, tier.group(1) if tier else ""))
+    return out
+
+
 def fetch():
-    req = urllib.request.Request("https://api.github.com/graphql", data=json.dumps({"query": QUERY}).encode(),
+    body = json.dumps({"query": QUERY, "variables": {"login": LOGIN}}).encode()
+    req = urllib.request.Request("https://api.github.com/graphql", data=body,
                                  headers={"Authorization": f"bearer {token()}", "User-Agent": "profile-stats"})
     with urllib.request.urlopen(req) as r:
         data = json.load(r)
     if "errors" in data:
         raise SystemExit(data["errors"])
-    return data["data"]["viewer"]
+    user = data["data"]["user"]
+    user["contributionsCollection"] = {"contributionCalendar": public_calendar(LOGIN)}
+    user["achievements"] = achievements(LOGIN)
+    return user
 
 
 def streaks(days):
@@ -93,6 +149,43 @@ def level(n, q):
     return 6.0, ACID, 1
 
 
+# Own simple icons for the achievement medals (drawn here, not GitHub's badge art),
+# centred on 0,0 inside a ~36px circle. Unknown achievements get a star.
+def ach_icon(slug):
+    if slug == "quickdraw":
+        return f'<polygon points="4,-15 -8,2 -1,2 -4,15 8,-2 1,-2" fill="{ACID}" stroke="{INK}" stroke-width="2.5" stroke-linejoin="round"/>'
+    if slug == "pull-shark":
+        return (f'<path d="M-9,5 Q-2,-14 9,-13 Q2,-4 4,5 Z" fill="{LILAC}" stroke="{INK}" stroke-width="2.5" stroke-linejoin="round"/>'
+                f'<path d="M-14,7 q3.5,-4 7,0 t7,0 t7,0 t7,0" fill="none" stroke="{INK}" stroke-width="2.5" stroke-linecap="round"/>')
+    if slug == "pair-extraordinaire":
+        return (f'<circle cx="-6" cy="-1" r="8" fill="{PINK}" stroke="{INK}" stroke-width="2.5"/>'
+                f'<circle cx="6" cy="-1" r="8" fill="{LILAC}" stroke="{INK}" stroke-width="2.5" fill-opacity=".9"/>')
+    if slug == "yolo":
+        return (f'<path d="M0,-15 Q8,-6 6,6 H-6 Q-8,-6 0,-15 Z" fill="{PAPER}" stroke="{INK}" stroke-width="2.5" stroke-linejoin="round"/>'
+                f'<circle cy="-4" r="3" fill="{VIOLET}" stroke="{INK}" stroke-width="1.5"/>'
+                f'<path d="M-4,7 L0,15 L4,7 Z" fill="{PINK}" stroke="{INK}" stroke-width="2" stroke-linejoin="round"/>')
+    return f'<polygon points="{star5(0, 0, 13, 0.48)}" fill="{ACID}" stroke="{INK}" stroke-width="2.5" stroke-linejoin="round"/>'
+
+
+def medal(x, y, i, slug, name, tier, room=240):
+    fills = [ACID, PINK, LILAC, PAPER]
+    n = 16  # scalloped seal edge
+    seal = " ".join(f"{(26 if k % 2 == 0 else 22.5) * math.cos(math.pi * k / n):.1f},"
+                    f"{(26 if k % 2 == 0 else 22.5) * math.sin(math.pi * k / n):.1f}" for k in range(2 * n))
+    body = f'<polygon points="{seal}" fill="{fills[i % 4]}" stroke="{INK}" stroke-width="3" stroke-linejoin="round"/>'
+    nw = min(len(name) * 10.5, room - 84)
+    out = (f'<g class="slap" style="animation-delay:{1.1 + i * .1:.2f}s"><g transform="translate({x} {y})">'
+           f'<circle cx="4" cy="5" r="25" fill="{INK}"/>'
+           f'<g class="hop" style="animation-delay:{i * .6:.1f}s">{body}'
+           f'<circle r="17" fill="{VIOLET}" stroke="{INK}" stroke-width="2.5"/>{ach_icon(slug)}</g>'
+           f'<text x="38" y="2" font-family="Bowlby" font-size="15" fill="{PAPER}" textLength="{nw:.0f}" '
+           f'lengthAdjust="spacingAndGlyphs">{name.upper()}</text>')
+    if tier:
+        out += (f'<rect x="38" y="10" width="34" height="18" rx="9" fill="{ACID}" stroke="{INK}" stroke-width="2"/>'
+                f'<text class="m" x="55" y="23" font-size="11" fill="{INK}" text-anchor="middle" letter-spacing=".5">{tier.upper()}</text>')
+    return out + '</g></g>'
+
+
 def render(v):
     cc = v["contributionsCollection"]
     cal = cc["contributionCalendar"]
@@ -103,6 +196,9 @@ def render(v):
     active = sorted(d["contributionCount"] for d in days if d["contributionCount"])
     q = [active[int(len(active) * f)] for f in (0.25, 0.5, 0.8)] if active else [1, 2, 3]
     langs = languages(v)
+    achs = v.get("achievements") or []
+    card_h = CARD_H + (92 if achs else 0)
+    h = card_h + SHADOW + 4
     since = v["createdAt"][:4]
     updated = dt.date.fromisoformat(days[-1]["date"]).strftime("%d %b %Y").upper()
     best_date = dt.date.fromisoformat(best["date"]).strftime("%d %b").upper()
@@ -110,7 +206,7 @@ def render(v):
 
     o = []
     a = o.append
-    a(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" '
+    a(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {h}" width="{W}" height="{h}" role="img" '
       f'aria-label="{total} contributions in the last 12 months">')
     a(f'''<defs><style>{fonts_css("Bowlby")}{BASE_CSS}{STICKER_CSS}
   .m {{ font-family: {MONO}; font-weight: 700; letter-spacing: 1.4px; }}
@@ -123,14 +219,14 @@ def render(v):
 <radialGradient id="fadeG" cx="1000" cy="0" r="520" gradientUnits="userSpaceOnUse">
   <stop offset="0" stop-color="#fff"/><stop offset=".5" stop-color="#fff" stop-opacity=".7"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
   <animate attributeName="cx" values="1000;700;1000" dur="16s" repeatCount="indefinite"/></radialGradient>
-<mask id="fade"><rect width="{W}" height="{H}" fill="url(#fadeG)"/></mask>
-<clipPath id="card"><rect width="{CARD_W}" height="{CARD_H}" rx="22"/></clipPath>
+<mask id="fade"><rect width="{W}" height="{h}" fill="url(#fadeG)"/></mask>
+<clipPath id="card"><rect width="{CARD_W}" height="{card_h}" rx="22"/></clipPath>
 <clipPath id="bar"><rect x="440" y="268" width="716" height="30" rx="15"/></clipPath>
 </defs>''')
     # card body
-    a(f'<rect x="{SHADOW}" y="{SHADOW}" width="{CARD_W}" height="{CARD_H}" rx="22" fill="{INK}"/>')
-    a(f'<g clip-path="url(#card)"><rect width="{CARD_W}" height="{CARD_H}" fill="{VIOLET}"/>'
-      f'<rect width="{CARD_W}" height="{CARD_H}" fill="url(#ht)" opacity=".4" mask="url(#fade)"/></g>')
+    a(f'<rect x="{SHADOW}" y="{SHADOW}" width="{CARD_W}" height="{card_h}" rx="22" fill="{INK}"/>')
+    a(f'<g clip-path="url(#card)"><rect width="{CARD_W}" height="{card_h}" fill="{VIOLET}"/>'
+      f'<rect width="{CARD_W}" height="{card_h}" fill="url(#ht)" opacity=".4" mask="url(#fade)"/></g>')
 
     # masthead
     a(f'<text class="m" x="34" y="40" font-size="13" fill="{PAPER}">ACTIVITY REPORT — LAST 12 MONTHS</text>')
@@ -143,7 +239,7 @@ def render(v):
         a(f'<text x="{34 + dx}" y="{146 + dy}" font-family="Bowlby" font-size="84" fill="{fill}" stroke="{stroke}" '
           f'stroke-width="{sw}" stroke-linejoin="round">{total}</text>')
     a('</g>')
-    a(f'<text class="m" x="36" y="190" font-size="13" fill="{PAPER}">CONTRIBUTIONS · {cc["restrictedContributionsCount"]:,} PRIVATE</text>')
+    a(f'<text class="m" x="36" y="190" font-size="13" fill="{PAPER}">CONTRIBUTIONS IN THE LAST YEAR</text>')
 
     # stat stickers
     tiles = [(str(cur), "DAY STREAK NOW", PAPER), (str(longest), "LONGEST STREAK", ACID),
@@ -205,7 +301,13 @@ def render(v):
           f'<text class="m" x="{x + 29}" y="338" font-size="12.5" fill="{INK}" letter-spacing=".6">{txt}</text></g>')
         x += w + 10
 
-    a(f'<rect x="1.5" y="1.5" width="{CARD_W - 3}" height="{CARD_H - 3}" rx="21" fill="none" stroke="{INK}" stroke-width="3"/>')
+    if achs:
+        a(f'<rect x="34" y="{CARD_H - 10}" width="{CARD_W - 68}" height="2" fill="{PAPER}" opacity=".55"/>')
+        a(f'<text class="m" x="34" y="{CARD_H + 18}" font-size="12" fill="{ACID}">ACHIEVEMENTS UNLOCKED</text>')
+        step = min(280, (CARD_W - 68 - 40) / len(achs))
+        for i, (slug, name, tier) in enumerate(achs):
+            a(medal(34 + 30 + i * step, CARD_H + 52, i, slug, name, tier, step))
+    a(f'<rect x="1.5" y="1.5" width="{CARD_W - 3}" height="{card_h - 3}" rx="21" fill="none" stroke="{INK}" stroke-width="3"/>')
     a('</svg>')
     return "\n".join(o)
 

@@ -25,7 +25,9 @@ jobs:
           pip install --quiet fonttools brotli
           python3 assets/gen_stats.py
         env:
-          GITHUB_TOKEN: ${{ secrets.METRICS_TOKEN }}
+          # Contributions come from the public profile graph; the token only reads
+          # the account creation year and the languages of repos it can see.
+          GITHUB_TOKEN: ${{ secrets.METRICS_TOKEN || github.token }}
 
       - name: Commit if changed
         run: |
